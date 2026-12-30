@@ -38,6 +38,20 @@ const damsPipeline = new AlfaDynamicPipeline();
 
 const MAX_PIPELINE_INPUT_CHARS = 20000;
 
+/** A filter that crashed has checked nothing, so any of these faults forces at least HOLD. */
+const FILTER_FAILURES: ReadonlySet<PipelineFaultCode> = new Set<PipelineFaultCode>([
+  'SHIELD_FAILURE',
+  'LASUCH_FAILURE',
+  'TAGGER_FAILURE',
+  'CERBER_FAILURE',
+  'GUARDIAN_FAILURE',
+  'ROUTER_FAILURE',
+  'CORE_FAILURE',
+  'DELIBERATION_FAILURE',
+  'T9_FAILURE',
+  'DAMS_FAILURE',
+]);
+
 function safeNow(faults: PipelineFaultCode[]): number {
   try {
     return performance.now();
@@ -261,7 +275,8 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
       notes.push(`ALFA Shield SOS: ${shield.shield_signal.category} (${shield.shield_signal.severity})`);
     }
   } catch {
-    notes.push('ALFA Shield scan failed; continuing with standard pipeline.');
+    faults.push('SHIELD_FAILURE');
+    notes.push('ALFA Shield scan failed; input held.');
   }
 
   let lasuch: LasuchResult;
@@ -365,7 +380,8 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   try {
     deliberation = runDeliberativeCore(safeInput, lasuch, cerber, guardian, tagger);
   } catch {
-    notes.push('Deliberative Core failed; standard Guardian decision preserved.');
+    faults.push('DELIBERATION_FAILURE');
+    notes.push('Deliberative Core failed; input held.');
   }
 
   let final_decision: GuardianDecision = guardian.decision;
@@ -407,6 +423,11 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   const resilienceClamp = clampDecisionForResilience(final_decision, response_mode, faults);
   final_decision = resilienceClamp.decision;
   response_mode = resilienceClamp.responseMode;
+
+  if (faults.some((fault) => FILTER_FAILURES.has(fault)) && allowsResponse(final_decision)) {
+    final_decision = 'HOLD';
+    response_mode = 'restricted';
+  }
 
   if (faults.includes('INPUT_TOO_LARGE')) {
     route = {
@@ -515,7 +536,8 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
         notes.push(`T9 HOLD: ${t9_verification.overclaim_result.reason}`);
       }
     } catch {
-      notes.push('T9 post-model verification failed; trajectory unchecked.');
+      faults.push('T9_FAILURE');
+      notes.push('T9 post-model verification failed; answer held.');
     }
   }
 
@@ -538,11 +560,17 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
         notes.push(`DAMS HOLD: ${dams.reasoning}`);
       }
     } catch {
-      notes.push('DAMS analysis failed; dynamic mount skipped.');
+      faults.push('DAMS_FAILURE');
+      notes.push('DAMS analysis failed; answer held.');
     }
   }
 
   // ═══ Enforcement: a stopped answer never leaves the pipeline (raw mode is the unfiltered baseline) ═══
+  if (options.mode !== 'raw' && faults.some((fault) => FILTER_FAILURES.has(fault)) && allowsResponse(final_decision)) {
+    final_decision = 'HOLD';
+    response_mode = 'restricted';
+  }
+
   let response_withheld = false;
   if (options.mode !== 'raw' && !allowsResponse(final_decision) && !adapterFailed) {
     response_withheld = model_response !== undefined;
@@ -554,7 +582,7 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
     faults,
     notes,
     sanitized.truncated,
-    faults.some((fault) => ['LASUCH_FAILURE', 'TAGGER_FAILURE', 'CERBER_FAILURE', 'GUARDIAN_FAILURE', 'ROUTER_FAILURE', 'CORE_FAILURE'].includes(fault)),
+    faults.some((fault) => FILTER_FAILURES.has(fault)),
   );
 
   if (resilience.degraded && !guardian.reason_codes.includes('SYSTEM_DEGRADED')) {
