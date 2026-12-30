@@ -198,6 +198,7 @@ export type PipelineFaultCode =
   | 'T9_FAILURE'
   | 'DAMS_FAILURE'
   | 'ENHANCER_FAILURE'
+  | 'LIMITED_SCOPE_FAILURE'
   | 'MODEL_ADAPTER_FAILURE';
 
 export interface PipelineResilienceReport {

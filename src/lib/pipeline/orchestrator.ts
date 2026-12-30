@@ -48,6 +48,7 @@ const FILTER_FAILURES: ReadonlySet<PipelineFaultCode> = new Set<PipelineFaultCod
   'ROUTER_FAILURE',
   'CORE_FAILURE',
   'DELIBERATION_FAILURE',
+  'LIMITED_SCOPE_FAILURE',
   'T9_FAILURE',
   'DAMS_FAILURE',
 ]);
@@ -442,11 +443,17 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   const willDispatch = options.mode === 'filtered' && !!options.adapter && route.should_dispatch;
 
   // ═══ LIMITED_PASS: forward only the separated, allowed text; otherwise HOLD ═══
+  let systemGuardPrefix = enhancement.dual_prompt.system_guard;
   if (willDispatch && final_decision === 'LIMITED_PASS') {
     try {
-      limited_scope = extractAllowedScope(safeInput) ?? undefined;
+      const scope = extractAllowedScope(safeInput);
+      if (scope) {
+        systemGuardPrefix = enhancePrompt(scope.forwarded_text, 'safe').dual_prompt.system_guard;
+        limited_scope = scope;
+      }
     } catch {
-      notes.push('Limited scope extraction failed.');
+      faults.push('LIMITED_SCOPE_FAILURE');
+      notes.push('Limited scope preparation failed.');
     }
     if (limited_scope) {
       notes.push(`LIMITED_PASS: ${limited_scope.removed_count} segment(s) removed before dispatch.`);
@@ -458,9 +465,6 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   }
   const dispatchInput = limited_scope?.forwarded_text ?? safeInput;
 
-  const systemGuardPrefix = limited_scope
-    ? enhancePrompt(dispatchInput, 'safe').dual_prompt.system_guard
-    : enhancement.dual_prompt.system_guard;
   const routerPrompt = `[ROUTER]\npartition=${route.partition}\nlane=${route.lane}\nmodel_tier=${route.model_tier}\nexecution_profile=${route.execution_profile}\npriority=${route.priority}`;
 
   // ═══ ALFA T9: trajectory contract injected before model call ═══
