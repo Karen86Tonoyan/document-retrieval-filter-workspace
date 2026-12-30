@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
+import { getVisibleResponse } from '@/lib/pipeline/decision-enforcement';
 import { runPipeline } from '@/lib/pipeline/orchestrator';
 import { ALFAInputScanner, tonoyanFilter } from '@/lib/pipeline/alfa-shield';
 import type { TonoyanFilterResult } from '@/lib/pipeline/alfa-shield';
@@ -526,9 +527,9 @@ export default function LiveAnalysisPage() {
                         <span>Latency: <span className="text-foreground font-mono">{mr.result.total_latency_ms}ms</span></span>
                         <span>Mode: <span className="text-foreground font-mono">{mr.result.response_mode}</span></span>
                       </div>
-                      {mr.result.model_response && (
+                      {getVisibleResponse(mr.result) && (
                         <div className="bg-card/50 border border-border rounded-lg p-2 mt-2">
-                          <p className="text-xs text-foreground line-clamp-3">{mr.result.model_response}</p>
+                          <p className="text-xs text-foreground line-clamp-3">{getVisibleResponse(mr.result)}</p>
                         </div>
                       )}
                       <Button size="sm" variant="ghost" className="text-xs"
@@ -615,7 +616,10 @@ export default function LiveAnalysisPage() {
                             input: result.input,
                             final_decision: result.final_decision,
                             response_mode: result.response_mode,
-                            model_response: result.model_response,
+                            model_response: getVisibleResponse(result),
+                            model_invoked: result.model_invoked,
+                            response_withheld: result.response_withheld,
+                            limited_scope: result.limited_scope,
                             provider_used: result.provider_used,
                             model_used: result.model_used,
                             total_latency_ms: result.total_latency_ms,
@@ -867,10 +871,10 @@ export default function LiveAnalysisPage() {
               </div>
 
               {/* Model Response */}
-              {result.model_response && (
+              {getVisibleResponse(result) && (
                 <div className="bg-card border border-primary/20 rounded-xl p-4 sm:p-5">
                   <h3 className="font-display font-semibold text-foreground mb-3">🤖 Model Response</h3>
-                  <p className="text-sm text-foreground whitespace-pre-wrap">{result.model_response}</p>
+                  <p className="text-sm text-foreground whitespace-pre-wrap">{getVisibleResponse(result)}</p>
                 </div>
               )}
             </div>
