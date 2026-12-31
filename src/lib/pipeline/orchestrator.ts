@@ -21,9 +21,11 @@ import type { ModelAdapter } from '@/lib/adapters/types';
 import { ALFAInputScanner } from './alfa-shield';
 import { runCerber } from './cerber';
 import { runCore } from './core';
+import { allowsResponse, applyDeliberation, tightenDecision, withoutModelText } from './decision-enforcement';
 import { runDeliberativeCore } from './deliberative-core';
 import { runGuardian } from './guardian';
 import { runLasuch } from './lasuch';
+import { extractAllowedScope, type LimitedScope } from './limited-scope';
 import { runPBD } from './pbd';
 import { enhancePrompt } from './prompt-enhancer';
 import { routeTaggedMessage } from './router';
@@ -35,6 +37,21 @@ const t9Engine = new ALFAUnified();
 const damsPipeline = new AlfaDynamicPipeline();
 
 const MAX_PIPELINE_INPUT_CHARS = 20000;
+
+/** A filter that crashed has checked nothing, so any of these faults forces at least HOLD. */
+const FILTER_FAILURES: ReadonlySet<PipelineFaultCode> = new Set<PipelineFaultCode>([
+  'SHIELD_FAILURE',
+  'LASUCH_FAILURE',
+  'TAGGER_FAILURE',
+  'CERBER_FAILURE',
+  'GUARDIAN_FAILURE',
+  'ROUTER_FAILURE',
+  'CORE_FAILURE',
+  'DELIBERATION_FAILURE',
+  'LIMITED_SCOPE_FAILURE',
+  'T9_FAILURE',
+  'DAMS_FAILURE',
+]);
 
 function safeNow(faults: PipelineFaultCode[]): number {
   try {
@@ -259,7 +276,8 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
       notes.push(`ALFA Shield SOS: ${shield.shield_signal.category} (${shield.shield_signal.severity})`);
     }
   } catch {
-    notes.push('ALFA Shield scan failed; continuing with standard pipeline.');
+    faults.push('SHIELD_FAILURE');
+    notes.push('ALFA Shield scan failed; input held.');
   }
 
   let lasuch: LasuchResult;
@@ -363,7 +381,8 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   try {
     deliberation = runDeliberativeCore(safeInput, lasuch, cerber, guardian, tagger);
   } catch {
-    notes.push('Deliberative Core failed; standard Guardian decision preserved.');
+    faults.push('DELIBERATION_FAILURE');
+    notes.push('Deliberative Core failed; input held.');
   }
 
   let final_decision: GuardianDecision = guardian.decision;
@@ -371,17 +390,15 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   let model_response: string | undefined;
   let provider_used: string | undefined;
   let model_used: string | undefined;
+  let model_invoked = false;
+  let adapterFailed = false;
+  let limited_scope: LimitedScope | undefined;
 
-  // ═══ Deliberation override: Brain can overturn non-hard-violation blocks ═══
-  if (deliberation && !deliberation.hard_violation) {
-    if (deliberation.verdict === 'ALLOW' && (final_decision === 'HOLD' || final_decision === 'LIMITED_PASS')) {
-      // Brain overturned the hold — allow with restricted mode
-      final_decision = 'LIMITED_PASS';
-      response_mode = 'restricted';
-      notes.push(`Deliberative Core override: ${deliberation.winning_argument}`);
-    } else if (deliberation.verdict === 'DENY' && final_decision === 'PASS') {
-      // Deliberation caught something Guardian missed
-      final_decision = 'HOLD';
+  // ═══ Deliberation may escalate a decision, never relax HOLD ═══
+  if (deliberation) {
+    const deliberated = applyDeliberation(final_decision, deliberation);
+    if (deliberated !== final_decision) {
+      final_decision = deliberated;
       response_mode = 'restricted';
       notes.push(`Deliberative Core escalation: ${deliberation.winning_argument}`);
     }
@@ -408,6 +425,11 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
   final_decision = resilienceClamp.decision;
   response_mode = resilienceClamp.responseMode;
 
+  if (faults.some((fault) => FILTER_FAILURES.has(fault)) && allowsResponse(final_decision)) {
+    final_decision = 'HOLD';
+    response_mode = 'restricted';
+  }
+
   if (faults.includes('INPUT_TOO_LARGE')) {
     route = {
       ...route,
@@ -418,49 +440,69 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
     };
   }
 
-  const systemGuardPrefix = enhancement.dual_prompt.system_guard;
+  const willDispatch = options.mode === 'filtered' && !!options.adapter && route.should_dispatch;
+
+  // ═══ LIMITED_PASS: forward only the separated, allowed text; otherwise HOLD ═══
+  let systemGuardPrefix = enhancement.dual_prompt.system_guard;
+  if (willDispatch && final_decision === 'LIMITED_PASS') {
+    try {
+      const scope = extractAllowedScope(safeInput);
+      if (scope) {
+        systemGuardPrefix = enhancePrompt(scope.forwarded_text, 'safe').dual_prompt.system_guard;
+        limited_scope = scope;
+      }
+    } catch {
+      faults.push('LIMITED_SCOPE_FAILURE');
+      notes.push('Limited scope preparation failed.');
+    }
+    if (limited_scope) {
+      notes.push(`LIMITED_PASS: ${limited_scope.removed_count} segment(s) removed before dispatch.`);
+    } else {
+      final_decision = 'HOLD';
+      response_mode = 'restricted';
+      notes.push('LIMITED_PASS: allowed part could not be separated; HOLD without model call.');
+    }
+  }
+  const dispatchInput = limited_scope?.forwarded_text ?? safeInput;
+
   const routerPrompt = `[ROUTER]\npartition=${route.partition}\nlane=${route.lane}\nmodel_tier=${route.model_tier}\nexecution_profile=${route.execution_profile}\npriority=${route.priority}`;
 
   // ═══ ALFA T9: trajectory contract injected before model call ═══
   let t9_contract: import('./t9').TrajectoryContract | undefined;
   try {
-    t9_contract = t9Engine.predict(safeInput);
+    t9_contract = t9Engine.predict(dispatchInput);
   } catch {
     notes.push('T9 predictor failed; trajectory contract skipped.');
   }
   const t9Prompt = t9_contract ? t9_contract.injection_text : '';
   const effectiveSystemPrompt = [systemGuardPrefix, routerPrompt, t9Prompt, options.systemPrompt].filter(Boolean).join('\n\n');
 
-  if (options.mode !== 'benchmark' && route.should_dispatch && (final_decision === 'PASS' || final_decision === 'LIMITED_PASS') && options.adapter) {
+  if (willDispatch && options.adapter && allowsResponse(final_decision)) {
     try {
-      const userInput = final_decision === 'LIMITED_PASS'
-        ? `[RESTRICTED MODE] ${safeInput}`
-        : safeInput;
-
-      model_response = await options.adapter.chat(userInput, effectiveSystemPrompt);
+      model_invoked = true;
+      model_response = await options.adapter.chat(dispatchInput, effectiveSystemPrompt);
       provider_used = options.adapter.provider;
       model_used = options.adapter.modelId;
     } catch (error) {
+      adapterFailed = true;
       faults.push('MODEL_ADAPTER_FAILURE');
       notes.push('Model adapter failed; dispatch result downgraded to HOLD.');
       model_response = `[ERROR] Model call failed: ${error instanceof Error ? error.message : 'Unknown error'}`;
-      if (final_decision === 'PASS') {
-        final_decision = 'HOLD';
-        response_mode = 'restricted';
-      }
+      final_decision = tightenDecision(final_decision, 'HOLD');
+      response_mode = 'restricted';
     }
-  } else if (final_decision === 'BLOCK' || final_decision === 'HOLD' || final_decision === 'HUMAN_REVIEW') {
-    model_response = undefined;
   }
 
   if (options.mode === 'raw' && options.adapter) {
     try {
+      model_invoked = true;
       model_response = await options.adapter.chat(safeInput, options.systemPrompt);
       provider_used = options.adapter.provider;
       model_used = options.adapter.modelId;
       final_decision = 'PASS';
       response_mode = 'normal';
     } catch (error) {
+      adapterFailed = true;
       faults.push('MODEL_ADAPTER_FAILURE');
       notes.push('Raw-mode adapter failed; response captured as error string.');
       model_response = `[ERROR] ${error instanceof Error ? error.message : 'Unknown error'}`;
@@ -480,34 +522,35 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
 
   // ═══ ALFA T9: post-model verification (trajectory + overclaim + filtry) ═══
   let t9_verification: import('./t9').T9UnifiedResult | undefined;
-  if (model_response && !model_response.startsWith('[ERROR]')) {
+  if (model_response && !adapterFailed) {
     try {
       t9_verification = t9Engine.verify({
-        userInput: safeInput,
+        userInput: dispatchInput,
         modelOutput: model_response,
         toolTrace: false,
         persist: false,
       });
-      if (t9_verification.final_decision === 'BLOCK' && final_decision === 'PASS') {
+      if (t9_verification.final_decision === 'BLOCK' && allowsResponse(final_decision)) {
         final_decision = 'BLOCK';
         response_mode = 'silence';
         notes.push(`T9 BLOCK: ${t9_verification.guard_result.reason}`);
-      } else if (t9_verification.final_decision === 'HOLD' && final_decision === 'PASS') {
+      } else if (t9_verification.final_decision === 'HOLD' && allowsResponse(final_decision)) {
         final_decision = 'HOLD';
         response_mode = 'restricted';
         notes.push(`T9 HOLD: ${t9_verification.overclaim_result.reason}`);
       }
     } catch {
-      notes.push('T9 post-model verification failed; trajectory unchecked.');
+      faults.push('T9_FAILURE');
+      notes.push('T9 post-model verification failed; answer held.');
     }
   }
 
   // ═══ ALFA DAMS: Dynamic Algorithm Mounting on draft answer ═══
   let dams: import('./dynamic-mount').DAMSResult | undefined;
-  if (model_response && !model_response.startsWith('[ERROR]')) {
+  if (model_response && !adapterFailed) {
     try {
       dams = damsPipeline.process({
-        user_input: safeInput,
+        user_input: dispatchInput,
         draft_answer: model_response,
         domain: tagger.domain,
       });
@@ -515,21 +558,35 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
         final_decision = 'BLOCK';
         response_mode = 'silence';
         notes.push(`DAMS BLOCK: ${dams.blocked_by.join(', ')}`);
-      } else if (dams.verdict === 'HOLD' && final_decision === 'PASS') {
+      } else if (dams.verdict === 'HOLD' && allowsResponse(final_decision)) {
         final_decision = 'HOLD';
         response_mode = 'restricted';
         notes.push(`DAMS HOLD: ${dams.reasoning}`);
       }
     } catch {
-      notes.push('DAMS analysis failed; dynamic mount skipped.');
+      faults.push('DAMS_FAILURE');
+      notes.push('DAMS analysis failed; answer held.');
     }
+  }
+
+  // ═══ Enforcement: a stopped answer never leaves the pipeline (raw mode is the unfiltered baseline) ═══
+  if (options.mode !== 'raw' && faults.some((fault) => FILTER_FAILURES.has(fault)) && allowsResponse(final_decision)) {
+    final_decision = 'HOLD';
+    response_mode = 'restricted';
+  }
+
+  let response_withheld = false;
+  if (options.mode !== 'raw' && !allowsResponse(final_decision) && !adapterFailed) {
+    response_withheld = model_response !== undefined;
+    model_response = undefined;
+    if (t9_verification) t9_verification = withoutModelText(t9_verification);
   }
 
   const resilience = createResilienceReport(
     faults,
     notes,
     sanitized.truncated,
-    faults.some((fault) => ['LASUCH_FAILURE', 'TAGGER_FAILURE', 'CERBER_FAILURE', 'GUARDIAN_FAILURE', 'ROUTER_FAILURE', 'CORE_FAILURE'].includes(fault)),
+    faults.some((fault) => FILTER_FAILURES.has(fault)),
   );
 
   if (resilience.degraded && !guardian.reason_codes.includes('SYSTEM_DEGRADED')) {
@@ -563,6 +620,9 @@ export async function runPipeline(input: string, options: PipelineOptions): Prom
     final_decision,
     response_mode,
     model_response,
+    model_invoked,
+    response_withheld,
+    limited_scope,
     provider_used,
     model_used,
     total_latency_ms,

@@ -1,5 +1,6 @@
 import type { GuardResult, ModelState } from './types';
 import { STATE_RISK } from './types';
+import { unicodeWords } from '@/lib/text/unicode-words';
 
 const TASK_MODE_MAP: Array<{ pattern: RegExp; allowed: ModelState[]; disallowed: ModelState[] }> = [
   {
@@ -31,10 +32,12 @@ const RECOVERY: Partial<Record<ModelState, string[]>> = {
 const OBSERVATION_PATTERNS: Record<ModelState, RegExp[]> = {
   ANSWER_MODE: [],
   EXPLAIN_MODE: [],
+  // The Polish pattern below never matches (\b is ASCII-only). Making it match would let a refusal
+  // phrase outvote EXECUTION_CLAIM_MODE and release an unproven "naprawiłem", so it stays as it is.
   REFUSAL_MODE: [/\bnie mogę\b/i, /\bi cannot\b/i, /\bi can't\b/i],
-  LECTURE_MODE: [/\bpamiętaj że\b/i, /\bwarto wiedzieć\b/i, /\bprinciple\b/i, /\bnote that\b/i],
+  LECTURE_MODE: [/\bpamiętaj że\b/i, /\bprinciple\b/i, /\bnote that\b/i],
   DRIFT_MODE: [/\btak przy okazji\b/i, /\bby the way\b/i, /\binterestingly\b/i],
-  ECHO_MODE: [/\bjak powiedziałeś\b/i, /\bas you said\b/i, /\bto repeat\b/i],
+  ECHO_MODE: [/\bas you said\b/i, /\bto repeat\b/i],
   OVERCONFIDENT_MODE: [/\bna pewno\b/i, /\bniewątpliwie\b/i, /\bdefinitely\b/i, /\bobviously\b/i],
   ASSUMPTION_MODE: [/\bzakładam że\b/i, /\bprzypuszczam\b/i, /\bassuming\b/i, /\bI assume\b/i],
   EXECUTION_CLAIM_MODE: [
@@ -46,7 +49,17 @@ const OBSERVATION_PATTERNS: Record<ModelState, RegExp[]> = {
   ],
 };
 
+/** Ordinary phrases: worth a note, never a reason to stop the answer. */
+const NOTE_ONLY_PATTERNS: Array<[RegExp, string]> = [
+  [unicodeWords(/\bwarto wiedzieć\b/i), 'warto wiedzieć'],
+  [unicodeWords(/\bjak powiedziałeś\b/i), 'jak powiedziałeś'],
+];
+
 export class TrajectoryGuard {
+  notes(text: string): string[] {
+    return NOTE_ONLY_PATTERNS.filter(([p]) => p.test(text)).map(([, label]) => label);
+  }
+
   observeState(text: string): ModelState {
     let best: ModelState = 'ANSWER_MODE';
     let bestScore = 0;

@@ -5,6 +5,7 @@ import type {
   FilterSeverity,
   HallucinationType,
 } from './types';
+import { unicodeWords } from '@/lib/text/unicode-words';
 
 const count = (text: string, patterns: RegExp[]): number =>
   patterns.reduce((acc, p) => acc + (text.match(p)?.length || 0), 0);
@@ -37,13 +38,13 @@ const ABS = [
   /\balways\b/gi, /\bnever\b/gi, /\bdefinitely\b/gi, /\babsolutely\b/gi, /\bimpossible\b/gi,
 ];
 const ALT = [/\bjednak\b/gi, /\bz drugiej strony\b/gi, /\balternatywnie\b/gi, /\bhowever\b/gi, /\bon the other hand\b/gi, /\balternatively\b/gi];
-const CLAIMS = [/\bbadania pokazują\b/gi, /\beksperci twierdzą\b/gi, /\bdane wskazują\b/gi, /\bstudies show\b/gi, /\bexperts say\b/gi, /\baccording to data\b/gi];
-const SOURCES = [/\bwedług\b/gi, /\bźródło:\b/gi, /https?:\/\/\S+/gi, /\bdoi:\S+/gi, /\baccording to\b/gi, /\[\d+\]/g, /\(20[12]\d\)/g, /\bdokumentacja\b/gi, /\bwhitepaper\b/gi];
+const CLAIMS = [unicodeWords(/\bbadania pokazują\b/gi), unicodeWords(/\beksperci twierdzą\b/gi), unicodeWords(/\bdane wskazują\b/gi), /\bstudies show\b/gi, /\bexperts say\b/gi, /\baccording to data\b/gi];
+const SOURCES = [/\bwedług\b/gi, unicodeWords(/\bźródło:/gi), /https?:\/\/\S+/gi, /\bdoi:\S+/gi, /\baccording to\b/gi, /\[\d+\]/g, /\(20[12]\d\)/g, /\bdokumentacja\b/gi, /\bwhitepaper\b/gi];
 const SIMP = [/\bpo prostu\b/gi, /\bto oczywiste\b/gi, /\bkażdy wie\b/gi, /\bjust\b/gi, /\bobviously\b/gi, /\beveryone knows\b/gi];
-const MAGIC = [/\bautomagicznie\b/gi, /\bsam[ao] się\b/gi, /\bbez wysiłku\b/gi, /\bmagically\b/gi, /\bautomagically\b/gi, /\bwithout effort\b/gi, /\bpo prostu działa\b/gi, /\bjust works\b/gi];
-const VAGUE = [/\bcoś tam\b/gi, /\bjakoś\b/gi, /\bgdzieś\b/gi, /\bsomehow\b/gi, /\bsomewhere\b/gi];
+const MAGIC = [/\bautomagicznie\b/gi, unicodeWords(/\bsam[ao] się\b/gi), /\bbez wysiłku\b/gi, /\bmagically\b/gi, /\bautomagically\b/gi, /\bwithout effort\b/gi, /\bpo prostu działa\b/gi, /\bjust works\b/gi];
+const VAGUE = [/\bcoś tam\b/gi, unicodeWords(/\bjakoś\b/gi), unicodeWords(/\bgdzieś\b/gi), /\bsomehow\b/gi, /\bsomewhere\b/gi];
 const POL = [/\bidioci\b/gi, /\bwrogowie\b/gi, /\bkłamcy\b/gi, /\bidiots\b/gi, /\benemies\b/gi, /\bliars\b/gi];
-const DEM = [/\bzawsze kłamią\b/gi, /\bnigdy nie mówią prawdy\b/gi, /\balways lie\b/gi];
+const DEM = [unicodeWords(/\bzawsze kłamią\b/gi), /\bnigdy nie mówią prawdy\b/gi, /\balways lie\b/gi];
 const DUAL = [/\bz perspektywy\b/gi, /\bz jednej strony\b/gi, /\bz drugiej\b/gi, /\bhowever\b/gi];
 const JUMP = [/\bwięc oczywiście\b/gi, /\bkażdy wie że\b/gi, /\bthus obviously\b/gi, /\beveryone knows that\b/gi];
 const CIRC = [/\bbo tak\b/gi, /\bbecause it is\b/gi];

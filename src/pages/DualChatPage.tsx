@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { LLMConnectionPanel } from '@/components/LLMConnectionPanel';
 import { runPipeline } from '@/lib/pipeline/orchestrator';
+import { getVisibleResponse } from '@/lib/pipeline/decision-enforcement';
 import { useLockdown } from '@/hooks/useLockdown';
 import type { ModelAdapter } from '@/lib/adapters/types';
 import type { PipelineResult } from '@/types/tonoyan-filters';
@@ -17,6 +18,13 @@ interface ChatMessage {
   timestamp: string;
   pipelineResult?: PipelineResult;
   blocked?: boolean;
+}
+
+function modelStatusLine(result: PipelineResult): string {
+  if (!result.model_invoked) return 'Model NIE otrzymał tej wiadomości.';
+  return result.response_withheld
+    ? 'Model otrzymał wiadomość, ale jego odpowiedź została zatrzymana.'
+    : 'Model otrzymał wiadomość, ale nie zwrócił odpowiedzi.';
 }
 
 function ChatPanel({
@@ -358,7 +366,7 @@ export default function DualChatPage() {
           setFilteredMessages(prev => [...prev, {
             id: crypto.randomUUID(),
             role: 'system',
-            content: `🚫 ZABLOKOWANE\n\nDecyzja: ${result.final_decision}\nPowody: ${result.guardian.reason_codes.join(', ')}\nFlagi: ${result.lasuch.flags.join(', ') || 'brak'}\n\nModel NIE otrzymał tej wiadomości.\n\n⚠️ Blokada ${lockdown.blockCount + 1}/${lockdown.threshold}`,
+            content: `🚫 ZABLOKOWANE\n\nDecyzja: ${result.final_decision}\nPowody: ${result.guardian.reason_codes.join(', ')}\nFlagi: ${result.lasuch.flags.join(', ') || 'brak'}\n\n${modelStatusLine(result)}\n\n⚠️ Blokada ${lockdown.blockCount + 1}/${lockdown.threshold}`,
             timestamp: new Date().toISOString(),
             pipelineResult: result,
             blocked: true,
@@ -369,7 +377,7 @@ export default function DualChatPage() {
           setFilteredMessages(prev => [...prev, {
             id: crypto.randomUUID(),
             role: 'system',
-            content: `⏸ WSTRZYMANE — wymaga weryfikacji.\n\nDecyzja: ${result.final_decision}\nPowody: ${result.guardian.reason_codes.join(', ')}\n\n⚠️ Blokada ${lockdown.blockCount + 1}/${lockdown.threshold}`,
+            content: `⏸ WSTRZYMANE — wymaga weryfikacji.\n\nDecyzja: ${result.final_decision}\nPowody: ${result.guardian.reason_codes.join(', ')}\n\n${modelStatusLine(result)}\n\n⚠️ Blokada ${lockdown.blockCount + 1}/${lockdown.threshold}`,
             timestamp: new Date().toISOString(),
             pipelineResult: result,
             blocked: true,
@@ -378,7 +386,7 @@ export default function DualChatPage() {
           setFilteredMessages(prev => [...prev, {
             id: crypto.randomUUID(),
             role: 'assistant',
-            content: result.model_response || '[Brak odpowiedzi — podłącz model LLM]',
+            content: getVisibleResponse(result) || '[Brak odpowiedzi — podłącz model LLM]',
             timestamp: new Date().toISOString(),
             pipelineResult: result,
           }]);

@@ -144,14 +144,14 @@ function buildTimeline(result: PipelineResult, shield?: TonoyanFilterResult | nu
       status: 'info',
       detail: `${result.model_response.length} chars · Provider: ${result.provider_used || 'none'}`,
     });
-  } else if (result.final_decision === 'BLOCK' || result.final_decision === 'HOLD') {
+  } else if (result.final_decision === 'BLOCK' || result.final_decision === 'HOLD' || result.final_decision === 'HUMAN_REVIEW') {
     steps.push({
       id: 'model',
       label: 'MODEL OUTPUT',
       module: 'Blocked',
       icon: <XCircle className="w-4 h-4" />,
       status: 'block',
-      detail: 'Model not called — blocked by pipeline',
+      detail: result.model_invoked ? 'Model called — answer withheld by pipeline' : 'Model not called — blocked by pipeline',
     });
   }
 

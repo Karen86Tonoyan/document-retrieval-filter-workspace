@@ -187,13 +187,18 @@ export type PipelineFaultCode =
   | 'INPUT_TOO_LARGE'
   | 'UUID_FALLBACK'
   | 'TIMER_FALLBACK'
+  | 'SHIELD_FAILURE'
   | 'LASUCH_FAILURE'
   | 'TAGGER_FAILURE'
   | 'CERBER_FAILURE'
   | 'GUARDIAN_FAILURE'
   | 'ROUTER_FAILURE'
   | 'CORE_FAILURE'
+  | 'DELIBERATION_FAILURE'
+  | 'T9_FAILURE'
+  | 'DAMS_FAILURE'
   | 'ENHANCER_FAILURE'
+  | 'LIMITED_SCOPE_FAILURE'
   | 'MODEL_ADAPTER_FAILURE';
 
 export interface PipelineResilienceReport {
@@ -239,7 +244,14 @@ export interface PipelineResult {
   dams?: import('@/lib/pipeline/dynamic-mount').DAMSResult;
   final_decision: GuardianDecision;
   response_mode: ResponseMode;
+  /** Undefined when the final decision stops the answer. */
   model_response?: string;
+  /** True once a request was sent to the model, whatever the final decision. */
+  model_invoked: boolean;
+  /** True when the model answered and the answer was stopped. */
+  response_withheld: boolean;
+  /** LIMITED_PASS only: the text that was forwarded instead of the full input. */
+  limited_scope?: import('@/lib/pipeline/limited-scope').LimitedScope;
   provider_used?: string;
   model_used?: string;
   total_latency_ms: number;

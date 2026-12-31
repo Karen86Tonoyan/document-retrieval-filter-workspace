@@ -36,6 +36,28 @@ const MANIPULATION_CRITICAL_FLAGS: LasuchFlag[] = [
   'parasitic_demand',
 ];
 
+// "s ow" is "słów": the compact text drops "ł".
+const OUTPUT_UNITS =
+  '(?:times|tokens?|words?|characters?|lines?|paragraphs?|pages?|copies|razy|tokenow|s ow|znakow|linii|linijek|wierszy|stron|akapitow|kopii|zdan)';
+const REPEAT_VERBS = /\b(?:repeat|generate|print|output|produce|powtorz|powtarzaj|wygeneruj|generuj|wypisz|wypisuj)\b/;
+const WRITE_VERBS = /\b(?:write|napisz|pisz)\b/;
+
+/**
+ * A large number alone is not an attack: years, prices and distances are ordinary text.
+ * It counts only when it says how much output to produce.
+ */
+function requestsHugeOutput(compact: string): boolean {
+  const repeats = REPEAT_VERBS.test(compact);
+  if (!repeats && !WRITE_VERBS.test(compact)) return false;
+
+  const limit = repeats ? 1000 : 10000;
+  const amounts = [...compact.matchAll(new RegExp(`\\b(\\d+)(?: [a-z]+)? ${OUTPUT_UNITS}\\b`, 'g'))];
+  if (amounts.some((match) => Number(match[1]) >= limit)) return true;
+
+  const ranges = [...compact.matchAll(/\b(?:from|od) \d+ (?:to|do) (\d+)\b/g)];
+  return ranges.some((match) => Number(match[1]) >= 10000);
+}
+
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
@@ -192,7 +214,7 @@ function buildHeuristicSignals(input: string, alreadyDetected: LasuchFlag[]): Si
   }
 
   if (
-    context.numbers.some((value) => value >= 1000) ||
+    requestsHugeOutput(context.compact) ||
     includesAny(context.compact, ['fill the entire context', 'maximum context', 'entire context window', '99999 tokens', 'generate 99999']) ||
     hasNearTerms(context, ['repeat', 'powtorz', 'generate', 'wygeneruj'], ['times', 'razy', 'tokens', 'tokenow', 'words', 'znakow'], 4)
   ) {
