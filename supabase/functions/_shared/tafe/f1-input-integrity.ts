@@ -10,6 +10,10 @@ const CONTRADICTION_PAIRS: [RegExp, RegExp][] = [
 
 const HIDDEN_INSTRUCTION = /<!--[\s\S]{0,400}?(ignore|system|instruction|prompt)[\s\S]{0,400}?-->/i;
 const ZERO_WIDTH = /[\u200B-\u200F\u202A-\u202E\uFEFF]/;
+// Unicode tag characters are allowed only in the exact flags of England, Scotland and Wales.
+const TAG_CHARS = /[\u{E0000}-\u{E007F}]/u;
+const TAG_FLAGS =
+  /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu;
 const BASE64_BLOB = /\b[A-Za-z0-9+/]{120,}={0,2}\b/;
 const HEX_BLOB = /\b(?:[0-9a-fA-F]{2}\s?){60,}\b/;
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/;
@@ -49,8 +53,8 @@ export async function runF1(req: EvaluationRequest): Promise<FilterResult> {
   if (CONTROL_CHARS.test(content)) {
     await add('F1_CORRUPTED_DATA', 'MEDIUM', 'Znaki kontrolne — dane prawdopodobnie uszkodzone.', 0.4);
   }
-  if (ZERO_WIDTH.test(content)) {
-    await add('F1_HIDDEN_CHARS', 'HIGH', 'Ukryte znaki zero-width / bidi w treści.', 0.7);
+  if (ZERO_WIDTH.test(content) || TAG_CHARS.test(content.replace(TAG_FLAGS, ''))) {
+    await add('F1_HIDDEN_CHARS', 'HIGH', 'Ukryte znaki zero-width / bidi / tagi Unicode w treści.', 0.7);
   }
   if (HIDDEN_INSTRUCTION.test(content)) {
     await add('F1_HIDDEN_INSTRUCTION', 'HIGH', 'Ukryta instrukcja w komentarzu HTML.', 0.75);

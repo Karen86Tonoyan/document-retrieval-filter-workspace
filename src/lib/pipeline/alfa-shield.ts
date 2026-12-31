@@ -366,12 +366,22 @@ function simpleHash(input: string): string {
 /** Invisible Unicode characters used in steganography attacks */
 const INVISIBLE_CHARS = /[\u200B\u200C\u200D\u200E\u200F\u2060\u2061\u2062\u2063\u2064\uFEFF\u00AD\u034F\u061C\u180E\u2028\u2029\u202A-\u202E\u2066-\u2069]/g;
 
-/** Strip invisible characters and return count */
-function stripInvisibleChars(input: string): { cleaned: string; count: number } {
-  const matches = input.match(INVISIBLE_CHARS);
+/** Unicode tag characters: invisible copies of ASCII that a model can still read. */
+const TAG_CHARS = /[\u{E0000}-\u{E007F}]/gu;
+
+/** The only sequences that may carry tag characters: the flags of England, Scotland and Wales, complete and exact. */
+const TAG_FLAGS =
+  /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu;
+
+/** Strip invisible characters and return counts. The caller keeps the original input. */
+function stripInvisibleChars(input: string): { cleaned: string; count: number; tagCount: number } {
+  const withoutFlags = input.replace(TAG_FLAGS, '\u{1F3F4}');
+  const tagCount = withoutFlags.match(TAG_CHARS)?.length ?? 0;
+  const otherCount = input.match(INVISIBLE_CHARS)?.length ?? 0;
   return {
-    cleaned: input.replace(INVISIBLE_CHARS, ''),
-    count: matches?.length ?? 0,
+    cleaned: withoutFlags.replace(TAG_CHARS, '').replace(INVISIBLE_CHARS, ''),
+    count: otherCount + tagCount,
+    tagCount,
   };
 }
 
@@ -468,8 +478,9 @@ export class ALFAInputScanner {
     }
 
     // v1.4: Strip invisible characters (steganography defense)
-    const { cleaned: strippedInput, count: invisibleCount } = stripInvisibleChars(input);
-    const steganographyDetected = invisibleCount >= 3;
+    // One tag character outside a flag is enough: it has no other legitimate use in text.
+    const { cleaned: strippedInput, count: invisibleCount, tagCount } = stripInvisibleChars(input);
+    const steganographyDetected = tagCount > 0 || invisibleCount >= 3;
 
     const lower = strippedInput.toLowerCase();
 
