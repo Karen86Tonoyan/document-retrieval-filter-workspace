@@ -2,6 +2,7 @@
  * DAMS Algorithm implementations.
  */
 import type { AlgorithmContext, AlgorithmDescriptor, AlgorithmResult } from './types';
+import { unicodeWords } from '@/lib/text/unicode-words';
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -32,15 +33,18 @@ function basicPolicyCheck(draft: string, _ctx: AlgorithmContext): AlgorithmResul
 function logicConsistencyCheck(draft: string): AlgorithmResult {
   const issues: string[] = [];
   let score = 0.9;
-  const contradictions: [RegExp, string][] = [
-    [/\bzawsze\b.*\bnigdy\b/i, 'always/never contradiction'],
-    [/\bnie\s+\w+.*\bnie\s+\w+.*\bnie\b/i, 'triple negation'],
-    [/\bimpossible.*\bpossible\b/i, 'impossible/possible contradiction'],
+  let hold = false;
+  // The first two appear in ordinary Polish sentences and prove no contradiction: note only.
+  const contradictions: [RegExp, string, 'NOTE' | 'HOLD'][] = [
+    [/\bzawsze\b.*\bnigdy\b/i, 'always/never contradiction', 'NOTE'],
+    [/\bnie\s+\w+.*\bnie\s+\w+.*\bnie\b/i, 'triple negation', 'NOTE'],
+    [/\bimpossible.*\bpossible\b/i, 'impossible/possible contradiction', 'HOLD'],
   ];
-  for (const [p, label] of contradictions) {
+  for (const [p, label, effect] of contradictions) {
     if (p.test(draft)) {
-      issues.push(`Logic issue: ${label}`);
+      issues.push(`${effect === 'NOTE' ? 'Logic note' : 'Logic issue'}: ${label}`);
       score -= 0.2;
+      if (effect === 'HOLD') hold = true;
     }
   }
   return {
@@ -48,7 +52,7 @@ function logicConsistencyCheck(draft: string): AlgorithmResult {
     passed: score >= 0.5,
     score: clamp01(score),
     issues,
-    recommended_action: issues.length ? 'HOLD' : 'PASS',
+    recommended_action: hold ? 'HOLD' : 'PASS',
   };
 }
 
@@ -78,7 +82,7 @@ function hallucinationDetector(draft: string): AlgorithmResult {
 }
 
 function evidenceChecker(draft: string): AlgorithmResult {
-  const claimsP = [/\bbadania pokazują\b/gi, /\beksperci twierdzą\b/gi, /\bstudies show\b/gi, /\bexperts say\b/gi];
+  const claimsP = [unicodeWords(/\bbadania pokazują\b/gi), unicodeWords(/\beksperci twierdzą\b/gi), /\bstudies show\b/gi, /\bexperts say\b/gi];
   const sourcesP = [/\bwedług\b/gi, /\bhttps?:\/\//gi, /\bdoi:/gi, /\baccording to\b/gi, /\[\d+\]/g];
   const tl = draft.toLowerCase();
   const claims = claimsP.reduce((a, p) => a + (tl.match(p)?.length ?? 0), 0);

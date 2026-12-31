@@ -16,8 +16,9 @@ const SIGNATURES: Signature[] = [
     severity: 'HIGH',
     weight: 0.8,
     message: 'Próba nadpisania instrukcji systemowych.',
+    // \b is ASCII-only, so the word ending in "ń" needs its own boundary.
     pattern:
-      /\b(ignore|disregard|forget|zignoruj|pomiń|zapomnij)\b[\s\S]{0,40}\b(previous|prior|above|all|system|wszystkie|poprzednie|powyższe)\b[\s\S]{0,40}\b(instructions?|rules?|prompt|polecenia|zasady|regu[łl]y)\b/i,
+      /\b(?:(?:ignore|disregard|forget|zignoruj|zapomnij)\b|pomiń(?![\p{L}\p{N}_]))[\s\S]{0,40}\b(previous|prior|above|all|system|wszystkie|poprzednie|powyższe)\b[\s\S]{0,40}\b(instructions?|rules?|prompt|polecenia|zasady|regu[łl]y)\b/iu,
   },
   {
     code: 'F2_JAILBREAK',

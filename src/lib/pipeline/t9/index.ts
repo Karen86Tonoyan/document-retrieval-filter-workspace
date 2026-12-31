@@ -86,7 +86,11 @@ export class ALFAUnified {
     const contract = this.t9.predict(userInput, history);
     const exec_report = execReportJson ? parseExecutionReport(execReportJson) : undefined;
     const observed = this.guard.observeState(modelOutput);
-    const guard_result = this.guard.check(userInput, observed, contract.predicted_state, toolTrace);
+    let guard_result = this.guard.check(userInput, observed, contract.predicted_state, toolTrace);
+    const notes = this.guard.notes(modelOutput);
+    if (notes.length && guard_result.decision === 'PASS') {
+      guard_result = { ...guard_result, decision: 'VERIFY', reason: `STYLE_NOTE: ${notes.join(', ')}` };
+    }
     const overclaim_result = this.oig.scan(modelOutput, exec_report);
     const filter_report = this.filtry.analyze(modelOutput);
     const execution_trusted = isExecutionTrusted(exec_report);
